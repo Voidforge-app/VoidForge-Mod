@@ -2,11 +2,11 @@
 // Blueprints/ folder and exports JSON in the same format as the runtime BlueprintExtractor.
 //
 // Usage:
-//   StaticExtractor <gameRoot> [--output <path>] [--version <ver>]
+//   StaticExtractor <gameRoot> [--output <path>] [--version <ver>] [--revision <rev>]
 //                  [--types Type1,Type2,...] [--no-reachability] [--merge-runtime <path>]
 //
 // The gameRoot should point at the WhRtModificationTemplate folder (the one containing
-// Blueprints/ and Strings/). The game version is auto-detected from
+// Blueprints/ and Strings/). Version and revision are auto-detected from
 // WH40KRT_Data/StreamingAssets/Version.info. Defaults to the Steam install path.
 //
 // --types filters loading to only the specified blueprint types (fast test mode).
@@ -22,6 +22,7 @@ var gameRoot = args.Length > 0 && !args[0].StartsWith("--")
 
 string? outputOverride = null;
 string? gameVersion = null;
+string? gameRevision = null;
 HashSet<string>? typeFilter = null;
 string? runtimeMergeDirectory = null;
 var noReachability = false;
@@ -34,6 +35,10 @@ for (var i = 0; i < args.Length; i++)
 
     case "--version" when i + 1 < args.Length:
       gameVersion = args[++i];
+      break;
+
+    case "--revision" when i + 1 < args.Length:
+      gameRevision = args[++i];
       break;
 
     case "--types" when i + 1 < args.Length:
@@ -61,10 +66,15 @@ if (typeFilter != null) noReachability = true;
 var blueprintsPath = Path.Combine(gameRoot, "Blueprints");
 var stringsPath = Path.Combine(gameRoot, "Strings", "Mechanics");
 
-// Auto-detect game version from WH40KRT_Data\StreamingAssets\Version.info
-gameVersion ??= DetectGameVersion(gameRoot);
+// Auto-detect game version and the full revision string from Version.info.
+var detectedVersionInfo = DetectGameVersionInfo(gameRoot);
+var resolvedGameVersion = gameVersion ?? detectedVersionInfo.Version;
+var detectedRevision = detectedVersionInfo.Revision == "static-export"
+  ? resolvedGameVersion
+  : detectedVersionInfo.Revision;
+var resolvedGameRevision = gameRevision ?? detectedRevision;
 
-var outputDirectory = ExportWriter.ResolveOutputDirectory(gameVersion, outputOverride);
+var outputDirectory = ExportWriter.ResolveOutputDirectory(resolvedGameVersion, outputOverride);
 Directory.CreateDirectory(outputDirectory);
 
 var logPath = Path.Combine(outputDirectory, "static-extract.log");
@@ -74,7 +84,8 @@ try {
   Console.WriteLine("VoidForge Static Extractor");
   Console.WriteLine($"  Blueprints: {blueprintsPath}");
   Console.WriteLine($"  Strings:    {stringsPath}");
-  Console.WriteLine($"  Version:    {gameVersion}");
+  Console.WriteLine($"  Version:    {resolvedGameVersion}");
+  Console.WriteLine($"  Revision:   {resolvedGameRevision}");
   Console.WriteLine($"  Output:     {outputDirectory}");
   if (typeFilter != null)
     Console.WriteLine($"  TypeFilter: {string.Join(", ", typeFilter)}");
@@ -101,7 +112,7 @@ try {
     }
   }
 
-  StaticMainExporter.ExportAll(blueprintsPath, stringsPath, gameVersion, gameVersion,
+  StaticMainExporter.ExportAll(blueprintsPath, stringsPath, resolvedGameVersion, resolvedGameRevision,
     outputDirectory, logger, typeFilter, noReachability);
 
   if (runtimeMergeSource != null) {
@@ -120,20 +131,19 @@ finally {
 
 return;
 
-// Reads the game version from WH40KRT_Data\StreamingAssets\Version.info.
-// The file contains a line like "2026-Jul-17 11:57 <hash> <version> <branch>".
-static string DetectGameVersion(string gameRoot) {
+// Reads the semantic version and full revision line from Version.info.
+// Example: "2026-Jul-17 11:57 <hash> <version> <branch>".
+static (string Version, string Revision) DetectGameVersionInfo(string gameRoot) {
   // Walk up from the modding template to find the game root (the one with WH40KRT_Data)
   var versionInfo = FindVersionFile(gameRoot);
 
-  if (versionInfo == null) return "static-export";
+  if (versionInfo == null) return ("static-export", "static-export");
 
   var line = File.ReadLines(versionInfo).FirstOrDefault();
-  if (line == null) return "static-export";
+  if (line == null) return ("static-export", "static-export");
 
-  // Format: "2026-Jul-17 11:57 <hash> <version> <branch>"
   var match = Regex.Match(line, @"\d+\.\d+\.\d+\.\d+");
-  return match.Success ? match.Value : "static-export";
+  return (match.Success ? match.Value : "static-export", line.Trim());
 }
 
 // Walks up from the given directory to find WH40KRT_Data\StreamingAssets\Version.info.
@@ -166,6 +176,7 @@ void PrintUsage() {
   Console.WriteLine("Options:");
   Console.WriteLine("  --output <path>          Override the output directory");
   Console.WriteLine("  --version <ver>          Override the game version (auto-detected by default)");
+  Console.WriteLine("  --revision <rev>         Override the game revision (auto-detected by default)");
   Console.WriteLine("  --types Type1,Type2,...  Only load these blueprint types (fast test mode)");
   Console.WriteLine("  --no-reachability        Skip reference graph build");
   Console.WriteLine("  --merge-runtime <path>   Merge a runtime export directory into this output");

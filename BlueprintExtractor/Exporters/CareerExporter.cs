@@ -29,6 +29,8 @@ public static class CareerExporter {
         if (careerDisplayName.StartsWith("Test ", StringComparison.OrdinalIgnoreCase)) continue;
         if (career.HideNotAvailibleInUI) continue;
 
+        RuntimeBaseline.ValidateRuntimeId("careers", career.AssetGuid, logger);
+
         var careerData = new Dictionary<string, object> {
           ["Id"] = career.AssetGuid,
           ["Name"] = career.Name ?? "",

@@ -41,6 +41,8 @@ public static class OriginExporter {
           continue;
         }
 
+        RuntimeBaseline.ValidateRuntimeId("origins", origin.AssetGuid, logger);
+
         var originData = new Dictionary<string, object> {
           ["Id"] = origin.AssetGuid,
           ["BaseCharacteristics"] = baseCharacteristics,
@@ -74,8 +76,15 @@ public static class OriginExporter {
     logger.Warn(Source, $"base unit not found guid={CustomCompanionGuid}, using default 30 for all stats");
 
     return new Dictionary<string, int> {
-      ["WS"] = 30, ["BS"] = 30, ["STR"] = 30, ["TGH"] = 30, ["AGI"] = 30,
-      ["INT"] = 30, ["PER"] = 30, ["WP"] = 30, ["FEL"] = 30,
+      ["WS"] = 30,
+      ["BS"] = 30,
+      ["STR"] = 30,
+      ["TGH"] = 30,
+      ["AGI"] = 30,
+      ["INT"] = 30,
+      ["PER"] = 30,
+      ["WP"] = 30,
+      ["FEL"] = 30,
     };
   }
 }

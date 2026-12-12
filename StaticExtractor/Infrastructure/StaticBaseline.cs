@@ -59,8 +59,7 @@ public static class StaticBaselineWriter {
     var complete = true;
 
     foreach (var category in new[] {
-               "weapons", "armor", "equipment",
-               "careers", "origins", "features", "companions",
+               "weapons", "armor", "equipment", "careers", "origins", "features", "companions", "encyclopedia",
              }) {
       var path = Path.Combine(outputDirectory, $"{category}.json");
 
@@ -77,9 +76,12 @@ public static class StaticBaselineWriter {
         var fields = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var item in items.EnumerateArray()) {
-          // Item exports use assetGuid; career/origin/feature/companion exports use id.
+          // Export categories use assetGuid, id, or guid for their stable blueprint identity.
           if (!item.TryGetProperty("assetGuid", out var idProperty) &&
-              !item.TryGetProperty("id", out idProperty)) continue;
+              !item.TryGetProperty("id", out idProperty) &&
+              !item.TryGetProperty("guid", out idProperty)
+             ) continue;
+
           var id = idProperty.GetString();
           if (string.IsNullOrWhiteSpace(id)) continue;
 

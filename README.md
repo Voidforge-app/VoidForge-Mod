@@ -185,9 +185,12 @@ dotnet run --project StaticExtractor -- "Z:\Steam\...\WhRtModificationTemplate" 
 
 Options:
 - `--version <ver>` - override game version (auto-detected from `Version.info` by default)
+- `--revision <rev>` - override game revision (auto-detected from the full `Version.info` line by default)
 - `--types Type1,Type2` - only extract specific blueprint types (fast test mode)
 - `--no-reachability` - skip the reference graph build
 - `--merge-runtime <path>` - merge a runtime export into the static output
+
+Static exports preserve the full `Version.info` line as the revision so the runtime exporter can load the matching baseline and report runtime-only IDs.
 
 ### Adding a new exporter
 

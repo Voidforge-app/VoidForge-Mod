@@ -42,6 +42,8 @@ public static class EncyclopediaExporter {
           continue;
         }
 
+        RuntimeBaseline.ValidateRuntimeId("encyclopedia", blueprint.AssetGuid, logger);
+
         entries.Add(new Dictionary<string, object> {
           ["key"] = key,
           ["guid"] = blueprint.AssetGuid,

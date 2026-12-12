@@ -35,6 +35,14 @@ public static class FeaturesExporter {
     CollectFromCompanions(logger, featureById, sourceKeysByGuid);
     CollectFromEquipment(logger, featureById, sourceKeysByGuid);
 
+    foreach (var featureId in featureById.Keys
+               .Where(featureId => !RuntimeBaseline.Allows("features", featureId))
+               .ToList()) {
+      RuntimeBaseline.ValidateRuntimeId("features", featureId, logger);
+      featureById.Remove(featureId);
+      sourceKeysByGuid.Remove(featureId);
+    }
+
     LogMissingFeatureLinks(logger, featureById);
 
     var featureList = featureById.Values
