@@ -21,12 +21,21 @@ public static class StaticCareerExporter {
     StaticLogger logger) {
     var extractedCareers = new List<Dictionary<string, object?>>();
     var skippedCount = 0;
+    var companionCareerIds = StaticCompanionExporter.GetReferencedPathIds(catalog, "BlueprintCareerPath");
 
-    foreach (var career in catalog.ByType("BlueprintCareerPath")) {
+    foreach (var career in catalog.ByType("BlueprintCareerPath", true)) {
       try {
+        var hiddenInUi = IsHiddenInUI(career);
+        var companionOnly = companionCareerIds.Contains(career.AssetId) && (career.IsShadowDeleted || hiddenInUi);
+
+        if (career.IsShadowDeleted && !companionOnly) {
+          skippedCount++;
+          continue;
+        }
+
         var name = LocalizedStringResolver.Sanitize(resolver.ResolveName(career));
 
-        if (!IsValidName(name) || IsHiddenInUI(career)) {
+        if (!IsValidName(name) || hiddenInUi && !companionOnly) {
           skippedCount++;
           continue;
         }
@@ -38,6 +47,7 @@ public static class StaticCareerExporter {
           ["tier"] = GetExtraFieldString(career, "Tier") ?? "",
           ["ranks"] = GetExtraFieldInt(career, "Ranks"),
           ["isHunter"] = GetExtraFieldBool(career, "IsHunter"),
+          ["companionOnly"] = companionOnly,
           ["prerequisites"] = StaticFeatureExtractor.ExtractFeature(career, resolver, catalog)["prerequisites"],
           ["metadata"] = ExtractCareerMetadata(career),
           ["rankEntries"] = StaticRankEntryExtractor.ExtractRankEntries(career, catalog, resolver),

@@ -120,7 +120,7 @@ public static class StaticItemFilter {
     if (string.IsNullOrWhiteSpace(name)) return false;
     if (name == "<null>") return false;
 
-    return !name.StartsWith("[unknown key:");
+    return !name.StartsWith("[unknown key:") && !name.Contains("{name}", StringComparison.OrdinalIgnoreCase);
   }
 
   private static bool GetBool(Dictionary<string, object?> fields, string key) {

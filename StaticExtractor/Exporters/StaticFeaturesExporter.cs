@@ -51,12 +51,19 @@ public static class StaticFeaturesExporter {
     LocalizedStringResolver resolver,
     Dictionary<string, Dictionary<string, object?>> featureById,
     Dictionary<string, HashSet<string>> sourceKeysByGuid) {
-    foreach (var career in catalog.ByType("BlueprintCareerPath")) {
+    var companionCareerIds = StaticCompanionExporter.GetReferencedPathIds(catalog, "BlueprintCareerPath");
+
+    foreach (var career in catalog.ByType("BlueprintCareerPath", true)) {
+      var hiddenInUi = GetExtraFieldBool(career, "HideNotAvailibleInUI");
+      var companionOnly = companionCareerIds.Contains(career.AssetId) &&
+                          (career.IsShadowDeleted || hiddenInUi);
+      if (career.IsShadowDeleted && !companionOnly) continue;
+
       var careerName = LocalizedStringResolver.Sanitize(resolver.ResolveName(career));
 
       if (!IsValidName(careerName) ||
           careerName.StartsWith("Test ", StringComparison.OrdinalIgnoreCase) ||
-          GetExtraFieldBool(career, "HideNotAvailibleInUI")) {
+          hiddenInUi && !companionOnly) {
         continue;
       }
 
@@ -68,6 +75,7 @@ public static class StaticFeaturesExporter {
           ["type"] = "careerSelection",
           ["careerId"] = careerId,
           ["careerName"] = careerName,
+          ["companionOnly"] = companionOnly,
           ["group"] = groupEntry.Key,
         };
 
@@ -81,6 +89,7 @@ public static class StaticFeaturesExporter {
         ["type"] = "careerGranted",
         ["careerId"] = careerId,
         ["careerName"] = careerName,
+        ["companionOnly"] = companionOnly,
       };
 
       foreach (var feature in StaticRankEntryExtractor.EnumerateGrantedFeatureBlueprints(career, catalog)) {
@@ -173,6 +182,9 @@ public static class StaticFeaturesExporter {
         AccumulateFeature(catalog, resolver, featureById, sourceKeysByGuid, fact, source);
       }
 
+      CollectFromCompanionReferences(
+        featureList, unit.AssetId, catalog, resolver, featureById, sourceKeysByGuid);
+
       // Companion chargen occupation sub-features
       foreach (var occupation in StaticRankEntryExtractor.EnumerateFeatureListOccupations(featureList, catalog)) {
         AccumulateOccupationSubFeatures(catalog, resolver, featureById, sourceKeysByGuid, occupation);
@@ -189,6 +201,73 @@ public static class StaticFeaturesExporter {
         }
       }
     }
+  }
+
+  private static void CollectFromCompanionReferences(
+    BlueprintDocument featureList,
+    string companionId,
+    BlueprintCatalog catalog,
+    LocalizedStringResolver resolver,
+    Dictionary<string, Dictionary<string, object?>> featureById,
+    Dictionary<string, HashSet<string>> sourceKeysByGuid) {
+    if (featureList.Data.Components == null) return;
+
+    foreach (var component in featureList.Data.Components) {
+      if (!component.TryGetProperty("$type", out var typeProperty)) continue;
+
+      var typeName = typeProperty.GetString() ?? "";
+
+      if (typeName.Contains("AddFacts", StringComparison.Ordinal) &&
+          component.TryGetProperty("m_Facts", out var factsElement) && factsElement.ValueKind == JsonValueKind.Array) {
+        foreach (var fact in (from factReference in factsElement.EnumerateArray()
+                 where factReference.ValueKind == JsonValueKind.String
+                 select StaticFeatureExtractor.NormalizeBlueprintReference(factReference.GetString())
+                 into guid
+                 select string.IsNullOrEmpty(guid) ? null : catalog.GetById(guid)).OfType<BlueprintDocument>()) {
+          AccumulateCompanionReference(catalog, resolver, featureById, sourceKeysByGuid, fact, companionId, "unique");
+        }
+      }
+
+      if (!typeName.Contains("ApplyCareerPath", StringComparison.Ordinal)) continue;
+
+      foreach (var selectionGroup in StaticRankEntryExtractor.ExtractSelectionsFromComponent(component)) {
+        foreach (var selectedFeature in selectionGroup.Value.Select(catalog.GetById).OfType<BlueprintDocument>()) {
+          AccumulateCompanionReference(
+            catalog,
+            resolver,
+            featureById,
+            sourceKeysByGuid,
+            selectedFeature,
+            companionId,
+            selectionGroup.Key
+          );
+        }
+      }
+    }
+  }
+
+  private static void AccumulateCompanionReference(
+    BlueprintCatalog catalog,
+    LocalizedStringResolver resolver,
+    Dictionary<string, Dictionary<string, object?>> featureById,
+    Dictionary<string, HashSet<string>> sourceKeysByGuid,
+    BlueprintDocument blueprint,
+    string companionId,
+    string group) {
+    if (blueprint.TypeName is "BlueprintCareerPath" or "BlueprintOriginPath" or
+        "BlueprintSoulMark" or "BlueprintShipPostExpertise") {
+      return;
+    }
+
+    var source = new Dictionary<string, object?>(StringComparer.Ordinal) {
+      ["type"] = "companionStarting",
+      ["companionId"] = companionId,
+      ["group"] = group,
+    };
+
+    AccumulateFeature(
+      catalog, resolver, featureById, sourceKeysByGuid, blueprint, source,
+      includeUnnamedReference: true);
   }
 
   private static void CollectFromEquipment(
@@ -287,7 +366,8 @@ public static class StaticFeaturesExporter {
     Dictionary<string, HashSet<string>> sourceKeysByGuid,
     BlueprintDocument blueprint,
     Dictionary<string, object?> source,
-    HashSet<string>? ancestorGuids = null) {
+    HashSet<string>? ancestorGuids = null,
+    bool includeUnnamedReference = false) {
     var guid = blueprint.AssetId;
     if (string.IsNullOrEmpty(guid)) return;
 
@@ -300,6 +380,15 @@ public static class StaticFeaturesExporter {
 
       var featureName = featureData.TryGetValue("name", out var nameValue) ? nameValue as string ?? "" : "";
       var isNamed = IsValidName(featureName);
+
+      if (!isNamed && includeUnnamedReference) {
+        var fallbackName = blueprint.AssetName.Replace("_", " ", StringComparison.Ordinal).Trim();
+
+        if (IsValidName(fallbackName)) {
+          featureData["name"] = fallbackName;
+          isNamed = true;
+        }
+      }
 
       if (!isNamed) {
         // Unnamed blueprint: traverse its AddFacts to find named abilities inside
@@ -340,7 +429,8 @@ public static class StaticFeaturesExporter {
     if (string.IsNullOrWhiteSpace(name)) return false;
     if (name == "<null>") return false;
 
-    return !name.StartsWith("[unknown key:");
+    return !name.StartsWith("[unknown key:") &&
+           !name.Contains("{name}", StringComparison.OrdinalIgnoreCase);
   }
 
   private static bool GetExtraFieldBool(BlueprintDocument document, string fieldName) {

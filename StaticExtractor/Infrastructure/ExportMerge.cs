@@ -98,6 +98,8 @@ public static class ExportMerge {
     "recommendedFeatureIds",
     "recommendedByOccupationIds",
     "uniqueFeatureIds",
+    "soulMarkIds",
+    "starshipExpertiseIds",
     "careerProgressions",
     "preSelectedFeatures",
     "chargenGroups",
@@ -136,6 +138,8 @@ public static class ExportMerge {
 
     foreach (var runtimeJsonPath in Directory.EnumerateFiles(runtimeDirectory, "*.json", SearchOption.TopDirectoryOnly)) {
       var fileName = Path.GetFileName(runtimeJsonPath);
+      if (string.Equals(fileName, "static-baseline.json", StringComparison.OrdinalIgnoreCase)) continue;
+
       var staticJsonPath = Path.Combine(staticDirectory, fileName);
 
       try {
@@ -152,6 +156,8 @@ public static class ExportMerge {
         logger.Warn("merge", $"json file={fileName} reason={exception.Message}");
       }
     }
+
+    FilterCompanionFeatureReferences(staticDirectory, logger);
 
     foreach (var runtimeDirectoryPath in Directory.EnumerateDirectories(runtimeDirectory, "*", SearchOption.TopDirectoryOnly)) {
       var targetDirectory = Path.Combine(staticDirectory, Path.GetFileName(runtimeDirectoryPath));
@@ -178,6 +184,19 @@ public static class ExportMerge {
       .Select(item => (Id: GetIdentity(item), Item: item))
       .Where(entry => entry.Id != null)
       .ToDictionary(entry => entry.Id!, entry => entry.Item, StringComparer.Ordinal);
+
+    var filteredRuntimeOnlyCount = 0;
+    if (category == "features") {
+      for (var index = runtimeItems.Count - 1; index >= 0; index--) {
+        if (runtimeItems[index] is not JsonObject runtimeFeature) continue;
+
+        var identity = GetIdentity(runtimeFeature);
+        if (identity == null || staticById.ContainsKey(identity)) continue;
+
+        runtimeItems.RemoveAt(index);
+        filteredRuntimeOnlyCount++;
+      }
+    }
 
     var mergedCount = 0;
     var appendedCount = 0;
@@ -207,11 +226,80 @@ public static class ExportMerge {
 
     runtimeObject["count"] = runtimeItems.Count;
 
-    if (mergedCount > 0 || appendedCount > 0) {
-      logger.Info("merge", $"category={category} merged={mergedCount} appended={appendedCount}");
+    if (mergedCount > 0 || appendedCount > 0 || filteredRuntimeOnlyCount > 0) {
+      logger.Info("merge",
+        $"category={category} merged={mergedCount} appended={appendedCount} " +
+        $"runtimeOnlyFiltered={filteredRuntimeOnlyCount}");
     }
 
     return runtimeObject;
+  }
+
+  private static void FilterCompanionFeatureReferences(string directory, StaticLogger logger) {
+    var featuresPath = Path.Combine(directory, "features.json");
+    var companionsPath = Path.Combine(directory, "companions.json");
+
+    if (!File.Exists(featuresPath) || !File.Exists(companionsPath)) return;
+
+    var featureIds = ReadExportIds(featuresPath);
+    if (featureIds.Count == 0) return;
+
+    var companionsRoot = JsonNode.Parse(File.ReadAllText(companionsPath));
+    if (companionsRoot is not JsonObject root || root["items"] is not JsonArray companions) return;
+
+    var removedUniqueFeatureIds = 0;
+    var removedPreselectedFeatures = 0;
+
+    foreach (var companion in companions.OfType<JsonObject>()) {
+      if (companion["uniqueFeatureIds"] is JsonArray uniqueFeatureIds) {
+        removedUniqueFeatureIds += RemoveUnknownIds(uniqueFeatureIds, featureIds);
+      }
+
+      if (companion["careerProgressions"] is not JsonArray careerProgressions) continue;
+
+      foreach (var progression in careerProgressions.OfType<JsonObject>()) {
+        if (progression["preSelectedFeatures"] is not JsonObject preSelectedFeatures) continue;
+
+        foreach (var groupName in preSelectedFeatures.Select(property => property.Key).ToList()) {
+          if (preSelectedFeatures[groupName] is JsonArray selectedIds) {
+            removedPreselectedFeatures += RemoveUnknownIds(selectedIds, featureIds);
+          }
+        }
+      }
+    }
+
+    if (removedUniqueFeatureIds == 0 && removedPreselectedFeatures == 0) return;
+
+    File.WriteAllText(companionsPath, companionsRoot.ToJsonString(JsonOptions));
+    logger.Info("merge",
+      $"companions references filtered unique={removedUniqueFeatureIds} " +
+      $"preSelected={removedPreselectedFeatures}");
+  }
+
+  private static HashSet<string> ReadExportIds(string path) {
+    var root = JsonNode.Parse(File.ReadAllText(path));
+    if (root is not JsonObject export || export["items"] is not JsonArray items) return [];
+
+    return items
+      .OfType<JsonObject>()
+      .Select(GetRawIdentity)
+      .Where(identity => identity != null)
+      .Select(identity => identity!)
+      .ToHashSet(StringComparer.Ordinal);
+  }
+
+  private static int RemoveUnknownIds(JsonArray ids, HashSet<string> allowedIds) {
+    var removedCount = 0;
+
+    for (var index = ids.Count - 1; index >= 0; index--) {
+      if (ids[index] is not JsonValue value || value.GetValueKind() != JsonValueKind.String) continue;
+      if (allowedIds.Contains(value.GetValue<string>())) continue;
+
+      ids.RemoveAt(index);
+      removedCount++;
+    }
+
+    return removedCount;
   }
 
   /**
@@ -451,6 +539,13 @@ public static class ExportMerge {
       let value = item[key]?.GetValue<string>()
       where !string.IsNullOrWhiteSpace(value)
       select $"{key}:{value}").FirstOrDefault();
+  }
+
+  private static string? GetRawIdentity(JsonObject item) {
+    return (from key in SourceArray
+      let value = item[key]?.GetValue<string>()
+      where !string.IsNullOrWhiteSpace(value)
+      select value).FirstOrDefault();
   }
 
   private static void CopyDirectory(string sourceDirectory, string targetDirectory) {

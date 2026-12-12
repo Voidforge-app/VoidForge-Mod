@@ -35,6 +35,7 @@ public static class CompanionExporter {
           continue;
         }
 
+        RuntimeBaseline.ValidateRuntimeId("companions", unit.AssetGuid, logger);
         companions.Add(ExtractCompanionData(unit, featureListFeature));
       }
       catch (Exception exception) {
@@ -123,6 +124,8 @@ public static class CompanionExporter {
       ["BaseCharacteristics"] = CharacteristicExtractor.ExtractBaseCharacteristics(unit),
       ["CareerProgressions"] = ExtractCareerProgressions(featureListFeature),
       ["UniqueFeatureIds"] = ExtractUniqueFeatureIds(featureListFeature),
+      ["SoulMarkIds"] = ExtractCompanionFeatureIds(featureListFeature, "BlueprintSoulMark"),
+      ["StarshipExpertiseIds"] = ExtractCompanionFeatureIds(featureListFeature, "BlueprintShipPostExpertise"),
       ["StartingEquipment"] = ExtractStartingEquipment(unit),
     };
   }
@@ -244,7 +247,13 @@ public static class CompanionExporter {
    * These are the abilities unique to this companion (e.g., Argenta's Repentia features).
    */
   private static List<string> ExtractUniqueFeatureIds(object featureListFeature) {
+    return ExtractCompanionFeatureIds(featureListFeature, null);
+  }
+
+  private static List<string> ExtractCompanionFeatureIds(
+    object featureListFeature, string requiredBlueprintTypeName) {
     var result = new List<string>();
+    var seen = new HashSet<string>(StringComparer.Ordinal);
 
     var componentsProperty = featureListFeature.GetType().GetProperty("ComponentsArray", AllInstanceFlags);
 
@@ -263,8 +272,17 @@ public static class CompanionExporter {
         try {
           var resolved = RankEntryExtractor.Dereference(factRef);
 
-          if (resolved is SimpleBlueprint simpleBp) {
-            result.Add(simpleBp.AssetGuid);
+          if (resolved is not SimpleBlueprint simpleBlueprint) continue;
+
+          var blueprintTypeName = simpleBlueprint.GetType().Name;
+          var isSpecialFeature = blueprintTypeName is "BlueprintSoulMark" or "BlueprintShipPostExpertise";
+          if (requiredBlueprintTypeName == null && isSpecialFeature ||
+              requiredBlueprintTypeName != null && blueprintTypeName != requiredBlueprintTypeName) {
+            continue;
+          }
+
+          if (seen.Add(simpleBlueprint.AssetGuid)) {
+            result.Add(simpleBlueprint.AssetGuid);
           }
         }
         catch { }

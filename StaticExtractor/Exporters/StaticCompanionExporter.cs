@@ -65,6 +65,23 @@ public static class StaticCompanionExporter {
     logger.Result("companions", "static export done", ("count", companions.Count), ("filtered", skippedCount));
   }
 
+  public static HashSet<string> GetReferencedPathIds(BlueprintCatalog catalog, string pathTypeName) {
+    var pathIds = new HashSet<string>(StringComparer.Ordinal);
+
+    foreach (var unit in catalog.ByType("BlueprintUnit")) {
+      if (!IsCanonicalCompanion(unit)) continue;
+
+      var featureList = StaticRankEntryExtractor.FindCompanionFeatureList(unit, catalog);
+      if (featureList == null) continue;
+
+      foreach (var path in StaticRankEntryExtractor.EnumerateFeatureListCareerPaths(featureList, catalog)) {
+        if (path.TypeName == pathTypeName) pathIds.Add(path.AssetId);
+      }
+    }
+
+    return pathIds;
+  }
+
   /**
    * Removes companions that share the same resolved name, keeping the entry with the most
    * CareerProgressions. Story-variant companions share a LocalizedName and would otherwise
@@ -104,7 +121,9 @@ public static class StaticCompanionExporter {
       ["gender"] = GetExtraFieldString(unit, "Gender") ?? "",
       ["baseCharacteristics"] = ExtractBaseCharacteristics(unit),
       ["careerProgressions"] = ExtractCareerProgressions(featureList, catalog),
-      ["uniqueFeatureIds"] = ExtractUniqueFeatureIds(featureList),
+      ["uniqueFeatureIds"] = ExtractUniqueFeatureIds(featureList, catalog),
+      ["soulMarkIds"] = ExtractSpecialFeatureIds(featureList, catalog, "BlueprintSoulMark"),
+      ["starshipExpertiseIds"] = ExtractSpecialFeatureIds(featureList, catalog, "BlueprintShipPostExpertise"),
       ["startingEquipment"] = ExtractStartingEquipment(unit),
     };
   }
@@ -212,8 +231,10 @@ public static class StaticCompanionExporter {
    * Extracts companion-specific feature GUIDs from AddFacts components on the FeatureList.
    * These are the abilities unique to this companion (e.g. Argenta's Repentia features).
    */
-  private static List<string> ExtractUniqueFeatureIds(BlueprintDocument featureList) {
+  private static List<string> ExtractUniqueFeatureIds(
+    BlueprintDocument featureList, BlueprintCatalog catalog) {
     var result = new List<string>();
+    var seen = new HashSet<string>(StringComparer.Ordinal);
 
     if (featureList.Data.Components == null) return result;
 
@@ -226,12 +247,50 @@ public static class StaticCompanionExporter {
       if (!component.TryGetProperty("m_Facts", out var factsElement) ||
           factsElement.ValueKind != JsonValueKind.Array) continue;
 
-      result.AddRange(from factRef in factsElement.EnumerateArray()
-        where factRef.ValueKind == JsonValueKind.String
-        select StaticFeatureExtractor.NormalizeBlueprintReference(factRef.GetString())
-        into guid
-        where !string.IsNullOrEmpty(guid)
-        select guid);
+      foreach (var factRef in factsElement.EnumerateArray()) {
+        if (factRef.ValueKind != JsonValueKind.String) continue;
+
+        var guid = StaticFeatureExtractor.NormalizeBlueprintReference(factRef.GetString());
+        if (string.IsNullOrEmpty(guid) || !seen.Add(guid)) continue;
+
+        var feature = catalog.GetById(guid);
+        if (feature == null || feature.TypeName is "BlueprintSoulMark" or "BlueprintShipPostExpertise") continue;
+
+        result.Add(guid);
+      }
+    }
+
+    return result;
+  }
+
+  private static List<string> ExtractSpecialFeatureIds(
+    BlueprintDocument featureList, BlueprintCatalog catalog, string blueprintTypeName) {
+    var result = new List<string>();
+    var seen = new HashSet<string>(StringComparer.Ordinal);
+
+    if (featureList.Data.Components == null) return result;
+
+    foreach (var component in featureList.Data.Components) {
+      if (!component.TryGetProperty("$type", out var typeProperty) ||
+          !(typeProperty.GetString() ?? "").Contains("AddFacts", StringComparison.Ordinal)) {
+        continue;
+      }
+
+      if (!component.TryGetProperty("m_Facts", out var factsElement) ||
+          factsElement.ValueKind != JsonValueKind.Array) {
+        continue;
+      }
+
+      foreach (var factReference in factsElement.EnumerateArray()) {
+        if (factReference.ValueKind != JsonValueKind.String) continue;
+
+        var guid = StaticFeatureExtractor.NormalizeBlueprintReference(factReference.GetString());
+        var feature = string.IsNullOrEmpty(guid) ? null : catalog.GetById(guid);
+
+        if (feature?.TypeName == blueprintTypeName && seen.Add(guid!)) {
+          result.Add(guid!);
+        }
+      }
     }
 
     return result;

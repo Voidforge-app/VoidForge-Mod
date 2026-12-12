@@ -9,7 +9,7 @@ namespace StaticExtractor.Exporters;
 /**
  * Extracts player-facing BlueprintOriginPath chargen flows.
  * Mirrors the runtime OriginExporter, reading from .jbp files.
- * Filters to paths that include ChargenHomeworld - excludes appearance/pregen/deleted flows.
+ * Also includes otherwise-hidden paths used by canonical companions for their starting states.
  */
 public static class StaticOriginExporter {
 
@@ -30,19 +30,22 @@ public static class StaticOriginExporter {
     var skippedCount = 0;
 
     var baseCharacteristics = ResolveBaseCharacteristics(catalog, logger);
+    var companionOriginIds = StaticCompanionExporter.GetReferencedPathIds(catalog, "BlueprintOriginPath");
 
     // Include shadow-deleted: the runtime does not filter by shadow-deleted status,
     // it filters by content (ChargenHomeworld + not Pregen). Some valid chargen paths
     // are shadow-deleted in the .jbp data (e.g. NewCompanion_Navigator_CustomCharacterChargenPath).
-    foreach (var origin in catalog.ByType("BlueprintOriginPath", includeShadowDeleted: true)) {
+    foreach (var origin in catalog.ByType("BlueprintOriginPath", true)) {
       try {
         var chargenGroups = ExtractChargenGroups(origin, catalog, resolver);
 
-        // Filter 1: must define homeworld selection (excludes appearance-only flows).
-        // Filter 2: asset name must not contain "Pregen" (excludes premade/pregen loading paths).
+        // Exclude player-irrelevant flows unless a companion directly uses the path.
         var isPregenPath = origin.AssetName.Contains("Pregen", StringComparison.OrdinalIgnoreCase);
+        var playerFacingPath = chargenGroups.ContainsKey("chargenHomeworld") && !isPregenPath;
+        var companionOnly = companionOriginIds.Contains(origin.AssetId) &&
+                            (origin.IsShadowDeleted || isPregenPath || !playerFacingPath);
 
-        if (!chargenGroups.ContainsKey("chargenHomeworld") || isPregenPath) {
+        if (!playerFacingPath && !companionOnly) {
           skippedCount++;
           continue;
         }
@@ -51,6 +54,7 @@ public static class StaticOriginExporter {
           ["id"] = origin.AssetId,
           ["baseCharacteristics"] = baseCharacteristics,
           ["chargenGroups"] = chargenGroups,
+          ["companionOnly"] = companionOnly,
         };
 
         extractedOrigins.Add(originData);
@@ -111,8 +115,15 @@ public static class StaticOriginExporter {
     logger.Warn("origins", $"base unit not found guid={CustomCompanionGuid}, using default 30 for all stats");
 
     return new Dictionary<string, int>(StringComparer.Ordinal) {
-      ["ws"] = 30, ["bs"] = 30, ["str"] = 30, ["tgh"] = 30, ["agi"] = 30,
-      ["int"] = 30, ["per"] = 30, ["wp"] = 30, ["fel"] = 30,
+      ["ws"] = 30,
+      ["bs"] = 30,
+      ["str"] = 30,
+      ["tgh"] = 30,
+      ["agi"] = 30,
+      ["int"] = 30,
+      ["per"] = 30,
+      ["wp"] = 30,
+      ["fel"] = 30,
     };
   }
 

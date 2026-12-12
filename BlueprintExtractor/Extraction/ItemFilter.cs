@@ -43,7 +43,7 @@ public static class ItemFilter {
     if (string.IsNullOrWhiteSpace(name)) return false;
     if (name == "<null>") return false;
 
-    return !name.StartsWith("[unknown key:");
+    return !name.StartsWith("[unknown key:") && name.IndexOf("{name}", StringComparison.OrdinalIgnoreCase) < 0;
   }
 
   private static bool GetBool(Dictionary<string, object> fields, string key) {
